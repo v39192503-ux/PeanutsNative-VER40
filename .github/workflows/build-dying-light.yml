@@ -7,86 +7,122 @@ on:
     paths:
       - '.github/workflows/build-dying-light.yml'
       - 'android/**'
-      - 'dm/**'
-      - 'peanuts/**'
-      - 'scripts/**'
+      - 'dm/games/01008C8012920000/**'
+      - 'dm/host/**'
+      - 'dm/gfx/**'
+      - 'dm/peanuts/**'
+      - 'peanuts/scripts/ondevice-stage.sh'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: dying-light-apk
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     name: Build Peanuts Native with Dying Light profile
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - name: Checkout fork
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v4.5.0
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-
-      - name: Set up Python 3.14
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v4.3.1
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: 10.0.x
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install native build tools and Android components
+      - name: Install native build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y zsh ninja-build cmake
-          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          sudo apt-get install -y zsh cmake ninja-build clang lld llvm python3 python3-pip zip unzip curl git
 
-      - name: Validate Dying Light profile
+      - name: Install Android SDK and NDK
+        shell: bash
         run: |
-          test -f dm/games/01008C8012920000/game.tsv
-          grep -q $'^title_id\t01008C8012920000$' dm/games/01008C8012920000/game.tsv
-          grep -q $'^build\tv327680\t1.0.5\tmain=8c93b930348c978708ae9e6bc0c9cca9' dm/games/01008C8012920000/game.tsv
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+            "cmake;3.22.1" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Verify Dying Light profile and runtime metadata
+        run: |
+          test -s dm/games/01008C8012920000/game.tsv
+          grep -F $'build\tv327680\t1.0.5\tmain=8c93b930348c978708ae9e6bc0c9cca9\tsubsdk0=434729719bfacada3bd0ed4842a10e55\tsdk=dfa12b7019fffbe725fa4b4f1335988c' dm/games/01008C8012920000/game.tsv
+          test -s dm/games/01008C8012920000/dual_want.tsv
+          test -s dm/games/01008C8012920000/shader_pairs.tsv
           sh peanuts/scripts/check-profiles.sh
           sh peanuts/scripts/check-runtime-profile.sh
           sh peanuts/scripts/check-runtime-version.sh
 
-      - name: Build on-device preparation engine for Android
-        run: |
-          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/peanuts-stage" all
-          test -f "$RUNNER_TEMP/peanuts-stage/stage/lib/libdmsh_xlate.so"
-          test -f "$RUNNER_TEMP/peanuts-stage/stage/lib/libSPIRV-Tools-shared.so"
-          test -f "$RUNNER_TEMP/peanuts-stage/stage/lib/libpython3.14.so"
+      - name: Build the real on-device packer stage
+        run: zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/dying-light-stage" all
 
-      - name: Build APK with only the Dying Light profile
+      - name: Build isolated Dying Light APK
+        working-directory: android/app
         run: |
-          chmod +x android/app/gradlew
-          cd android/app
           ./gradlew --no-daemon \
-            -PnxApp=peanuts \
-            -PnxAppId=ver40 \
             -PnxGames=01008C8012920000 \
-            -PnxVersion=0.2.1-ver40-dyinglight \
+            -PnxApp=peanuts \
+            -PnxAppId=dyinglightver40 \
+            -PnxGenericHost=true \
+            -PnxVersion=0.2.1-dyinglight-ver40-test \
             -PnxMinSdk=33 \
-            -PnxPackStage="$RUNNER_TEMP/peanuts-stage/stage" \
+            -PnxLsfg=false \
+            -PnxPackStage="$RUNNER_TEMP/dying-light-stage/stage" \
             apk
+          mkdir -p "$RUNNER_TEMP/dying-light-output"
+          cp out/nxnative-android-peanuts.apk "$RUNNER_TEMP/dying-light-output/DyingLight-PeanutsNative-VER40-test.apk"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Verify APK and record checksum
+        shell: bash
+        run: |
+          APK="$RUNNER_TEMP/dying-light-output/DyingLight-PeanutsNative-VER40-test.apk"
+          test -s "$APK"
+          apksigner verify --verbose "$APK"
+          aapt dump badging "$APK" | grep -E "package:|application-label:|sdkVersion:"
+          sha256sum "$APK" | tee "$RUNNER_TEMP/dying-light-output/SHA256SUMS.txt"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: PeanutsNative-VER40-DyingLight-v0.2.1
-          path: android/app/out/nxnative-android-peanuts.apk
+          name: DyingLight-PeanutsNative-VER40-test
+          path: ${{ runner.temp }}/dying-light-output/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.2.1-dying-light-ver40-test-${GITHUB_RUN_NUMBER}"
+          cat > "$RUNNER_TEMP/dying-light-release-notes.md" <<'NOTES'
+          Test build based on Peanuts Native 0.2.1 source with the merged upstream Dying Light Platinum Edition profile (`01008C8012920000`). Targets update `v327680` / `1.0.5`.
+
+          This APK uses the separate package `dev.nxnative.android.dyinglightver40` and a debug signing key; it installs alongside the official Peanuts Native app and is not an in-place update. It has not been boot-tested on a physical device by this workflow. Report the device, GPU/driver and logs with any result.
+
+          The user's game dump and keys are not included. Use only your own legally obtained game files.
+          NOTES
+          gh release create "$TAG" \
+            "$RUNNER_TEMP/dying-light-output/DyingLight-PeanutsNative-VER40-test.apk" \
+            "$RUNNER_TEMP/dying-light-output/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Dying Light 1.0.5 — Peanuts Native VER40 test build" \
+            --notes-file "$RUNNER_TEMP/dying-light-release-notes.md"
