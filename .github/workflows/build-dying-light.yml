@@ -1,4 +1,4 @@
-name: Build Dying Light APK
+name: Build Peanuts Native VER40 Universal APK
 
 on:
   workflow_dispatch:
@@ -7,7 +7,11 @@ on:
     paths:
       - '.github/workflows/build-dying-light.yml'
       - 'android/**'
-      - 'dm/games/01008C8012920000/**'
+      - 'dm/games/**'
+      - 'peanuts/release-titles.txt'
+      - 'peanuts/games.tsv'
+      - 'peanuts/scripts/**'
+      - 'android/app/gradle.properties'
       - 'dm/host/**'
       - 'dm/gfx/**'
       - 'dm/peanuts/**'
@@ -17,12 +21,12 @@ permissions:
   contents: write
 
 concurrency:
-  group: dying-light-apk
+  group: ver40-universal-apk
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Peanuts Native with Dying Light profile
+    name: Build universal Peanuts Native with Codetz compatibility profiles
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -63,49 +67,54 @@ jobs:
             "cmake;3.22.1" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Verify Dying Light profile and runtime metadata
+      - name: Verify universal game library and migrated Codetz profiles
         run: |
-          test -s dm/games/01008C8012920000/game.tsv
-          grep -F $'build\tv327680\t1.0.5\tmain=8c93b930348c978708ae9e6bc0c9cca9\tsubsdk0=434729719bfacada3bd0ed4842a10e55\tsdk=dfa12b7019fffbe725fa4b4f1335988c' dm/games/01008C8012920000/game.tsv
-          test -s dm/games/01008C8012920000/dual_want.tsv
-          test -s dm/games/01008C8012920000/shader_pairs.tsv
+          python3 -m unittest dm/tools/tests/test_android_games.py
+          python3 peanuts/scripts/games_catalog.py --check
+          test "$(wc -l < peanuts/release-titles.txt)" -eq 204
+          for id in 010017A0128C4000 0100183010F12000 010032C00AC58000 01003F00163CE000 01008C8012920000 0100B28014132000; do
+            test -s "dm/games/$id/game.tsv"
+            python3 dm/games/game.py header "$id" "$RUNNER_TEMP/$id.h"
+            python3 dm/peanuts/profile/gen_runtime_profile.py profile "$id" "$RUNNER_TEMP/$id.profile.bin"
+          done
           sh peanuts/scripts/check-profiles.sh
           sh peanuts/scripts/check-runtime-profile.sh
           sh peanuts/scripts/check-runtime-version.sh
+          python3 -m py_compile dm/games/0100183010F12000/patches.py dm/games/01008C8012920000/patches.py dm/games/0100B28014132000/patches.py
 
       - name: Build the real on-device packer stage
-        run: zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/dying-light-stage" all
+        run: zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/universal-stage" all
 
-      - name: Build isolated Dying Light APK
+      - name: Build universal APK with all 204 game profiles bundled
         working-directory: android/app
         run: |
           ./gradlew --no-daemon \
-            -PnxGames=01008C8012920000 \
             -PnxApp=peanuts \
-            -PnxAppId=dyinglightver40 \
+            -PnxAppId=ver40universal \
+            -PnxLabel="Peanuts Native VER40 Universal" \
             -PnxGenericHost=true \
-            -PnxVersion=0.2.1-dyinglight-ver40-test \
-            -PnxMinSdk=33 \
+            -PnxKits=bundled \
+            -PnxVersion=0.2.1-ver40-universal-test \
             -PnxLsfg=false \
-            -PnxPackStage="$RUNNER_TEMP/dying-light-stage/stage" \
+            -PnxPackStage="$RUNNER_TEMP/universal-stage/stage" \
             apk
-          mkdir -p "$RUNNER_TEMP/dying-light-output"
-          cp out/nxnative-android-peanuts.apk "$RUNNER_TEMP/dying-light-output/DyingLight-PeanutsNative-VER40-test.apk"
+          mkdir -p "$RUNNER_TEMP/universal-output"
+          cp out/nxnative-android-peanuts.apk "$RUNNER_TEMP/universal-output/PeanutsNative-VER40-Universal-test.apk"
 
       - name: Verify APK and record checksum
         shell: bash
         run: |
-          APK="$RUNNER_TEMP/dying-light-output/DyingLight-PeanutsNative-VER40-test.apk"
+          APK="$RUNNER_TEMP/universal-output/PeanutsNative-VER40-Universal-test.apk"
           test -s "$APK"
           apksigner verify --verbose "$APK"
           aapt dump badging "$APK" | grep -E "package:|application-label:|sdkVersion:"
-          sha256sum "$APK" | tee "$RUNNER_TEMP/dying-light-output/SHA256SUMS.txt"
+          sha256sum "$APK" | tee "$RUNNER_TEMP/universal-output/SHA256SUMS.txt"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: DyingLight-PeanutsNative-VER40-test
-          path: ${{ runner.temp }}/dying-light-output/*
+          name: PeanutsNative-VER40-Universal-test
+          path: ${{ runner.temp }}/universal-output/*
           if-no-files-found: error
           retention-days: 30
 
@@ -113,18 +122,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.2.1-dying-light-ver40-test-${GITHUB_RUN_NUMBER}"
+          TAG="v0.2.1-ver40-universal-test-${GITHUB_RUN_NUMBER}"
           cat > "$RUNNER_TEMP/dying-light-release-notes.md" <<'NOTES'
-          Test build based on Peanuts Native 0.2.1 source with the merged upstream Dying Light Platinum Edition profile (`01008C8012920000`). Targets update `v327680` / `1.0.5`.
+          Universal VER40 test build based on Peanuts Native 0.2.1. Bundles all 204 game profiles from the current release set, plus the six titles recovered from the supplied Codetz 0.1.9 APK. The Codetz binary `.pairs` and old runtime profile blobs were not transplanted; current-format runtime profiles and shader-pair tables are generated/bundled from the source data.
 
-          This APK uses the separate package `dev.nxnative.android.dyinglightver40` and a debug signing key; it installs alongside the official Peanuts Native app and is not an in-place update. It has not been boot-tested on a physical device by this workflow. Report the device, GPU/driver and logs with any result.
+          This APK uses package `dev.nxnative.android.ver40universal` and a debug signing key; it installs alongside the official Peanuts Native app and is not an in-place update. Compilation and profile-schema checks do not prove every game boots on every device. Dying Light 1.0.5 includes its 39-bit memory, Friends, movie-buffer, dual-source shader and recovered job-scheduler patch work; gameplay still needs device validation.
 
-          The user's game dump and keys are not included. Use only your own legally obtained game files.
+          No game dumps, ROMs, title keys or proprietary game assets are included. Use only your own legally obtained game files.
           NOTES
           gh release create "$TAG" \
-            "$RUNNER_TEMP/dying-light-output/DyingLight-PeanutsNative-VER40-test.apk" \
-            "$RUNNER_TEMP/dying-light-output/SHA256SUMS.txt" \
+            "$RUNNER_TEMP/universal-output/PeanutsNative-VER40-Universal-test.apk" \
+            "$RUNNER_TEMP/universal-output/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Dying Light 1.0.5 — Peanuts Native VER40 test build" \
+            --title "Peanuts Native VER40 — Universal game library test build" \
             --notes-file "$RUNNER_TEMP/dying-light-release-notes.md"

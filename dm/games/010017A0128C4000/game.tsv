@@ -1,0 +1,55 @@
+# Game profile of JoJo's Bizarre Adventure: All-Star Battle R (Switch, US release, update 2.3.3 = v1048576)
+# Format: see dm/games/README.md
+# PEANUTS: a Peanuts Native profile (Banana Native has none for this title); whole file Peanuts' own
+# CyberConnect2's own engine (NUCC / .xfbin), as NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (01005A20190A6000), with CRIWARE, SDK 13.3.2, NVN. The shaders are
+# GLSLC outputs in data/system/nuccMaterial_nx.nsh, nuccPostEffect_nx.nsh and the loose data/out/*.nvn files, as Naruto's, and two in main (shader_split.py).
+# main draws nothing through EGL: only subsdk2 (NintendoSDK_OpenGL, not loaded) has EGL / OpenGL, so the GL layer Naruto's menus need is not used.
+# Status: provisional profile (dm/games/profile_guess.py from the survey, made on Windows); memory values from Naruto's measured layout, not run yet
+
+# ---- Identity ----
+title_id	010017A0128C4000
+program_id	010017A0128C4000
+
+# ---- App ----
+name	JoJo's Bizarre Adventure: All-Star Battle R
+ipa	JoJosBizarreAdventureAllStarBattleR.ipa
+app_category	public.app-category.games
+# PEANUTS: a fighting game played with the full controller; the touch layout is untested
+pad_layout	full
+
+# ---- Versions ----
+# PEANUTS: the update v1048576, display version 2.3.3 (the owner's; the update NSP carries no control data the importer prints)
+build	v1048576	2.3.3	main=3d4e3a9252aa6c63da3af7c887c0c1c8	subsdk0=a8cb97803f7f442a3b6cce1c7cd4ee4a	sdk=357efc198e728cb5d55265aff304f03c
+package	v1048576
+shader_versions	v1048576
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk1 (GLSLC), subsdk2 (NintendoSDK_OpenGL)
+modules	main subsdk0 sdk
+romfs_marker	data/launch/data.cpk
+zip_store	.cpk:.nsh:.metallib
+
+# ---- Memory ----
+# PEANUTS: Naruto's layout (same engine): the survey's guess (alias 0x118000000) left Naruto a 128 MB heap region and it crashed writing the heap it did not get. A 5 GB block:
+# alias 1.25 GB (the NPDM's 32 MB of system resource: virtual address memory), stacks 256 MB, heap region 3.25 GB. main's bss is 1,155 MB, which the host reports as used
+# memory itself (hle_svc.c big_bss_bytes); the rest of the rewritten modules is 42.7 MB, under the default mem_used of 64 MB (Naruto's 90 MB needed 96)
+mem_reserve	0x140000000
+mem_alias	0x50000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 32 MB of system resource
+sys_resource	0x2000000
+
+# ---- Frame rate ----
+# PEANUTS: as Naruto (same engine): the game counts vi vsync event ticks and starts a frame every [numm]+0x2c0 of them (2: 30 fps; hle_fpslock.c VSYNCS_HZ_I32 row), and keeps its
+# own record of the rate (+0x9fa, +0x550 of its frame-rate object) that its logic steps by. With fps_limit_max 120 the launcher fires the event at 120 Hz, the loader halves the
+# game's time per tick (loader.c storm_vsync_time, its three accessors at main+0x6d3410..) and the host holds ceil(120 / rate) ticks a frame: 120, 60, 40, 30 and 20 exact (90 and
+# 45 hold 60 and 40), as Naruto. 120 is experimental: Naruto's base game crashed at 120 in a renderer lookup (loader.c storm_render_guard) that this build was not checked for. The rate is
+# taken at start and held, as Naruto's (it reads it when it makes characters); a change in the menu applies at the next start
+fps_limit	60
+fps_limit_max	120
+fps_restart	1
+
+# ---- Shader split ----
+shader_groups	/data/=data
+shader_note	JoJo's Bizarre Adventure: All-Star Battle R shaders
